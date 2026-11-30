@@ -1,0 +1,16 @@
+<?php
+require_once __DIR__ . '/../inc/bootstrap.php';
+need('idcards.manage');
+$batch = (int)($_GET['batch'] ?? 0); $g = in_array($_GET['gender'] ?? '', ['Male', 'Female'], true) ? $_GET['gender'] : '';
+$list = qa("SELECT s.*, c.name course_name, b.name batch_name, (SELECT COUNT(*) FROM payments p WHERE p.student_id=s.id AND p.voided=0) np FROM students s JOIN courses c ON c.id=s.course_id LEFT JOIN batches b ON b.id=s.batch_id WHERE s.status='active'"
+    . ($batch ? " AND s.batch_id=?" : '') . ($g ? " AND s.gender=?" : '') . " ORDER BY s.name LIMIT 300", array_values(array_filter([$batch ?: null, $g ?: null])));
+$batches = array_column(qa("SELECT id,name FROM batches ORDER BY name"), 'name', 'id');
+page_start('ID Cards'); ?>
+<div class="card mb-3"><div class="card-body"><form class="d-flex gap-2 flex-wrap"><select name="batch" class="form-select" style="max-width:300px" onchange="this.form.submit()"><option value="">All active students</option><?php foreach ($batches as $k => $n) echo "<option value='" . (int)$k . "'" . ($k == $batch ? ' selected' : '') . ">" . e($n) . "</option>"; ?></select>
+<select name="gender" class="form-select" style="max-width:180px" onchange="this.form.submit()"><option value="">Male + Female</option><option value="Male" <?= $g === 'Male' ? 'selected' : '' ?>>Male only</option><option value="Female" <?= $g === 'Female' ? 'selected' : '' ?>>Female only</option></select>
+<?php if ($batch): ?><a class="btn btn-navy" target="_blank" href="idcard.php?batch=<?= $batch ?>"><i class="bi bi-printer"></i> Print whole batch (A4)</a><a class="btn btn-outline-dark" target="_blank" href="idcard.php?layout=card&batch=<?= $batch ?>">Card printer (CR80)</a><?php endif; ?></form>
+<div class="small text-muted mt-2"><i class="bi bi-info-circle"></i> A4 PDF: each row has the front and back of one student (4 students per page) with cut marks. Print at <b>100% / Actual size</b> (not "Fit to page") so the card is exactly 85.6 × 54 mm. Use "Card printer" only for PVC ID-card printers.</div></div></div>
+<form method="get" action="idcard.php" target="_blank"><div class="card"><div class="card-body"><input type="hidden" name="ids" id="ids"><?php table_open(['', 'Student', 'Course / Batch', 'Photo', 'Valid upto', '']); foreach ($list as $s): ?><tr><td><input type="checkbox" class="pick" value="<?= $s['id'] ?>"></td><td><b><?= e($s['name']) ?></b><br><small><?= e($s['student_no']) ?></small></td><td><?= e($s['course_name']) ?><br><small><?= e($s['batch_name']) ?></small></td>
+<td><?= $s['photo'] ? '<img src="' . e(img($s['photo'])) . '" height="40" class="rounded">' : '<span class="badge bg-warning text-dark">No photo</span>' ?></td><td><?= dfmt($s['valid_upto'], 'M Y') ?></td><td><a class="btn btn-sm btn-outline-dark" target="_blank" href="idcard.php?id=<?= $s['id'] ?>">PDF</a></td></tr><?php endforeach; table_close(); ?>
+<select name="layout" class="form-select d-inline-block w-auto me-2"><option value="a4">A4 sheet</option><option value="card">Card printer (CR80)</option></select><button class="btn btn-teal" onclick="document.getElementById('ids').value=[].map.call(document.querySelectorAll('.pick:checked'),function(c){return c.value}).join(',')">Print selected (PDF)</button></div></div></form>
+<?php page_end();

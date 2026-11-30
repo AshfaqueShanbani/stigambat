@@ -1,0 +1,17 @@
+# Secrets — real database password stays only on the server
+config/config.php
+
+# Private data: student / staff photos and uploaded files
+uploads/*
+!uploads/.htaccess
+storage/*
+!storage/.htaccess
+backups/*
+!backups/.htaccess
+
+# Local / OS files
+*.log
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

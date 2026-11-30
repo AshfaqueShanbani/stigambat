@@ -1,0 +1,56 @@
+Options -Indexes
+ServerSignature Off
+
+# Private files: SQL dumps, logs, docs, dot-files, composer files
+<FilesMatch "(\.(sql|log|lock|md|bak|old|swp|ini|dist|sh)|^\..*|composer\.(json|lock))$">
+  Require all denied
+</FilesMatch>
+
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  # Block direct access to code / templates / tests / backups (MVC folders are not public)
+  RewriteRule ^(src|views|tests|tools|sql|vendor|inc|config|backups|storage)(/|$) - [F,L]
+  RewriteRule (^|/)\.(?!well-known/) - [F,L]
+  # Pretty URLs for the public website (SEO)
+  RewriteRule ^course/([0-9]+)(-[A-Za-z0-9-]*)?/?$ index.php?r=course&id=$1 [L,QSA]
+  RewriteRule ^history/?$ index.php?r=history [L,QSA]
+  RewriteRule ^page/([a-z0-9-]+)/?$ index.php?r=page&slug=$1 [L,QSA]
+  RewriteRule ^sitemap\.xml$ index.php?r=sitemap [L]
+  RewriteRule ^robots\.txt$ index.php?r=robots [L]
+  # Optional: force HTTPS (remove the # from the next two lines once SSL is active)
+  # RewriteCond %{HTTPS} !=on
+  # RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
+</IfModule>
+
+<IfModule mod_headers.c>
+  Header always set X-Content-Type-Options "nosniff"
+  Header always set X-Frame-Options "SAMEORIGIN"
+  Header always set Referrer-Policy "strict-origin-when-cross-origin"
+  Header unset X-Powered-By
+</IfModule>
+
+<IfModule mod_expires.c>
+  ExpiresActive On
+  ExpiresByType image/jpeg "access plus 30 days"
+  ExpiresByType image/png "access plus 30 days"
+  ExpiresByType image/webp "access plus 30 days"
+  ExpiresByType text/css "access plus 7 days"
+  ExpiresByType application/javascript "access plus 7 days"
+</IfModule>
+<IfModule mod_deflate.c>
+  AddOutputFilterByType DEFLATE text/html text/css application/javascript application/json application/xml text/plain image/svg+xml
+</IfModule>
+
+# Upload limits (Apache + mod_php, e.g. XAMPP). On cPanel PHP-FPM the .user.ini file below is used instead.
+<IfModule mod_php.c>
+  php_value upload_max_filesize 20M
+  php_value post_max_size 25M
+  php_value memory_limit 512M
+  php_value max_execution_time 120
+</IfModule>
+<IfModule mod_php7.c>
+  php_value upload_max_filesize 20M
+  php_value post_max_size 25M
+  php_value memory_limit 512M
+  php_value max_execution_time 120
+</IfModule>

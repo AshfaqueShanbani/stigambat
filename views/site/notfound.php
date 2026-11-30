@@ -1,0 +1,1 @@
+<section class="sec"><div class="container text-center py-5"><h1 class="display-5">404</h1><p class="lead">This page does not exist.</p><a class="btn btn-site" href="<?= BASE_URL ?>">Go to home page</a> <a class="btn btn-light" href="<?= BASE_URL ?>#courses">See courses</a></div></section>

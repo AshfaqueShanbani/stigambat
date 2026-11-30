@@ -1,0 +1,11 @@
+<FilesMatch "\.(php\d?|phtml|phar|pht|pl|py|cgi|asp|aspx|jsp|sh|svg|html?|js|htaccess)$">
+  Require all denied
+</FilesMatch>
+Options -Indexes -ExecCGI
+<IfModule mod_php.c>
+  php_flag engine off
+</IfModule>
+<IfModule mod_headers.c>
+  Header set X-Content-Type-Options "nosniff"
+  Header set Content-Security-Policy "default-src 'none'; img-src 'self'; sandbox"
+</IfModule>
