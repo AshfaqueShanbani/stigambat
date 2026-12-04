@@ -20,6 +20,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if ($id) { ex("UPDATE courses SET category_id=?,name=?,description=?,duration=?,total_fee=?,installments=?,admission_open=?,admission_start=?,admission_end=?,status=?" . ($img ? ",image=?" : "") . " WHERE id=?", array_merge($v, $img ? [$img] : [], [$id])); }
             else { $id = (int)ex("INSERT INTO courses (category_id,name,description,duration,total_fee,installments,admission_open,admission_start,admission_end,status,image) VALUES (?,?,?,?,?,?,?,?,?,?,?)", array_merge($v, [$img])); }
             if ($instOn) ex("UPDATE courses SET institute_id=? WHERE id=?", [(int)post('institute_id') ?: null, $id]);
+            if (fee_kind_ready()) ex("UPDATE courses SET admission_fee=? WHERE id=?", [min(max(0, (float)post('admission_fee')), (float)post('total_fee')), $id]);
             ex("DELETE FROM course_shift WHERE course_id=?", [$id]);
             foreach ((array)($_POST['shifts'] ?? []) as $sid) ex("INSERT IGNORE INTO course_shift (course_id,shift_id) VALUES (?,?)", [$id, (int)$sid]);
         }

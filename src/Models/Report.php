@@ -10,6 +10,7 @@ use App\Core\Filters;
 final class Report
 {
     public const TYPES = [
+        'fees'       => 'Admission & tuition fees (institute-wise)',
         'collection' => 'Fee collection (receipts)',
         'daily'      => 'Day-wise collection',
         'pending'    => 'Pending / outstanding fees',
@@ -21,10 +22,10 @@ final class Report
         'trainers'   => 'Trainer earnings (share of fees)',
     ];
     /** reports that use the From / To dates */
-    public const DATED = ['collection', 'daily', 'expenses', 'trainers'];
+    public const DATED = ['fees', 'collection', 'daily', 'expenses', 'trainers'];
 
     /** reports where the student Status filter applies */
-    public static function usesStatus(string $type): bool { return in_array($type, ['pending', 'defaulters', 'students', 'gender', 'course'], true); }
+    public static function usesStatus(string $type): bool { return in_array($type, ['fees', 'pending', 'defaulters', 'students', 'gender', 'course'], true); }
 
     public static function permitted(string $type): bool
     {
@@ -34,7 +35,7 @@ final class Report
     public static function build(string $type, Filters $f): array
     {
         $r = match ($type) {
-            'collection' => self::collection($f), 'daily' => self::daily($f), 'pending' => self::pending($f, false), 'defaulters' => self::pending($f, true),
+            'fees' => self::fees($f), 'collection' => self::collection($f), 'daily' => self::daily($f), 'pending' => self::pending($f, false), 'defaulters' => self::pending($f, true),
             'students' => self::students($f), 'gender' => self::gender($f), 'course' => self::course($f), 'expenses' => self::expenses($f), 'trainers' => self::trainers($f),
             default => throw new \InvalidArgumentException('Unknown report'),
         };
@@ -54,30 +55,79 @@ final class Report
         return $t;
     }
 
+    /**
+     * Admission vs tuition, per institute (or per course): what is charged, what was received in the period, what is still pending.
+     * "Received" uses the From / To dates; charged and pending are for the students matching the other filters.
+     */
+    private static function fees(Filters $f): array
+    {
+        $inst = inst_ready(); fee_kind_ready();
+        $key = $f->group === 'course' ? 'c.id' : ($inst ? 'COALESCE(c.institute_id,0)' : '0');
+        [$w, $p] = $f->studentWhere(true, $inst);
+        $charged = [];
+        foreach (qa("SELECT $key g, COUNT(DISTINCT s.id) n, COALESCE(SUM(IF(i.kind='admission',i.amount,0)),0) af, COALESCE(SUM(IF(i.kind='admission',i.paid,0)),0) ap,
+                     COALESCE(SUM(IF(i.kind='admission',0,i.amount)),0) tf, COALESCE(SUM(IF(i.kind='admission',0,i.paid)),0) tp
+                     FROM students s JOIN courses c ON c.id=s.course_id LEFT JOIN fee_installments i ON i.student_id=s.id WHERE $w GROUP BY g", $p) as $x) $charged[$x['g']] = $x;
+        [$w2, $p2] = $f->studentWhere(false, $inst);
+        $got = [];
+        foreach (qa("SELECT $key g, COUNT(*) n, SUM(COALESCE(k.adm,0)) adm, SUM(p.amount-COALESCE(k.adm,0)) tui
+                     FROM payments p JOIN students s ON s.id=p.student_id JOIN courses c ON c.id=s.course_id LEFT JOIN (" . PAY_SPLIT_SQL . ") k ON k.payment_id=p.id
+                     WHERE p.voided=0 AND p.paid_on BETWEEN ? AND ? AND $w2 GROUP BY g", array_merge([$f->from, $f->to], $p2)) as $x) $got[$x['g']] = $x;
+        $names = $f->group === 'course' ? array_column(qa("SELECT id, name FROM courses"), 'name', 'id') : [];
+        $rows = [];
+        foreach (array_unique(array_merge(array_keys($charged), array_keys($got))) as $g) {
+            $c = $charged[$g] ?? ['n' => 0, 'af' => 0, 'ap' => 0, 'tf' => 0, 'tp' => 0]; $r = $got[$g] ?? ['n' => 0, 'adm' => 0, 'tui' => 0];
+            $label = $f->group === 'course' ? ($names[$g] ?? "#$g") : inst_name((int)$g ?: null);
+            $rows[] = [$label, (int)$c['n'], (float)$c['af'], (float)$r['adm'], (float)$c['af'] - (float)$c['ap'], (float)$c['tf'], (float)$r['tui'], (float)$c['tf'] - (float)$c['tp'], (int)$r['n'], (float)$r['adm'] + (float)$r['tui']];
+        }
+        usort($rows, fn($a, $b) => strcasecmp($a[0], $b[0]));
+        $heads = [$f->group === 'course' ? 'Course' : 'Institute', 'Students', 'Admission fee (total)', 'Admission received', 'Admission pending', 'Tuition fee (total)', 'Tuition received', 'Tuition pending', 'Receipts', 'Total received'];
+        return ['heads' => $heads, 'rows' => $rows, 'totals' => self::totals($rows, count($heads), [1, 2, 3, 4, 5, 6, 7, 8, 9])];
+    }
+
+    /** Today / any day: total, admission and tuition received, per institute (dashboard + collect page) */
+    public static function dayByInstitute(string $from, string $to, ?int $collector = null): array
+    {
+        $inst = inst_ready(); fee_kind_ready();
+        $out = ['total' => 0.0, 'adm' => 0.0, 'tui' => 0.0, 'n' => 0, 'inst' => []];
+        foreach (qa("SELECT " . ($inst ? 'COALESCE(c.institute_id,0)' : '0') . " g, COUNT(*) n, SUM(COALESCE(k.adm,0)) adm, SUM(p.amount-COALESCE(k.adm,0)) tui
+                     FROM payments p JOIN students s ON s.id=p.student_id JOIN courses c ON c.id=s.course_id LEFT JOIN (" . PAY_SPLIT_SQL . ") k ON k.payment_id=p.id
+                     WHERE p.voided=0 AND p.paid_on BETWEEN ? AND ?" . ($collector ? ' AND p.collected_by=?' : '') . " GROUP BY g", $collector ? [$from, $to, $collector] : [$from, $to]) as $x) {
+            $row = ['name' => inst_name((int)$x['g'] ?: null), 'n' => (int)$x['n'], 'adm' => (float)$x['adm'], 'tui' => (float)$x['tui'], 'total' => (float)$x['adm'] + (float)$x['tui']];
+            $out['inst'][] = $row; $out['total'] += $row['total']; $out['adm'] += $row['adm']; $out['tui'] += $row['tui']; $out['n'] += $row['n'];
+        }
+        usort($out['inst'], fn($a, $b) => strcasecmp($a['name'], $b['name']));
+        return $out;
+    }
+
     private static function collection(Filters $f): array
     {
         [$w, $p] = $f->studentWhere(false);
-        $sql = "SELECT p.receipt_no, p.paid_on, p.method, p.amount, p.tax_amount, s.student_no, s.name, s.father_name, s.gender, s.phone, c.name course, b.name batch, u.full_name col
+        inst_ready(); fee_kind_ready();
+        $sql = "SELECT p.receipt_no, p.paid_on, p.method, p.amount, p.tax_amount, COALESCE(k.adm,0) adm, s.student_no, s.name, s.father_name, s.gender, s.phone, c.name course, c.institute_id, b.name batch, u.full_name col
                 FROM payments p JOIN students s ON s.id=p.student_id JOIN courses c ON c.id=s.course_id LEFT JOIN batches b ON b.id=s.batch_id LEFT JOIN users u ON u.id=p.collected_by
+                LEFT JOIN (" . PAY_SPLIT_SQL . ") k ON k.payment_id=p.id
                 WHERE p.voided=0 AND p.paid_on BETWEEN ? AND ? AND $w" . ($f->method ? " AND p.method=?" : '') . " ORDER BY p.paid_on, p.id";
         $params = array_merge([$f->from, $f->to], $p, $f->method ? [$f->method] : []);
         $rows = [];
-        foreach (qa($sql, $params) as $x) $rows[] = [$x['receipt_no'], $x['paid_on'], $x['student_no'], $x['name'], $x['father_name'], $x['gender'], $x['phone'], $x['course'], $x['batch'], $x['method'], $x['col'], (float)$x['amount'], (float)$x['tax_amount']];
-        $heads = ['Receipt', 'Date', 'Student ID', 'Student', 'Father', 'Gender', 'Phone', 'Course', 'Batch', 'Method', 'Collected by', 'Amount', 'Tax'];
-        return ['heads' => $heads, 'rows' => $rows, 'totals' => self::totals($rows, count($heads), [11, 12])];
+        foreach (qa($sql, $params) as $x) $rows[] = [$x['receipt_no'], $x['paid_on'], $x['student_no'], $x['name'], $x['father_name'], $x['gender'], $x['phone'], inst_name($x['institute_id'] ? (int)$x['institute_id'] : null), $x['course'], $x['batch'], $x['method'], $x['col'],
+            (float)$x['adm'], (float)$x['amount'] - (float)$x['adm'], (float)$x['amount'], (float)$x['tax_amount']];
+        $heads = ['Receipt', 'Date', 'Student ID', 'Student', 'Father', 'Gender', 'Phone', 'Institute', 'Course', 'Batch', 'Method', 'Collected by', 'Admission fee', 'Tuition fee', 'Total', 'Tax'];
+        return ['heads' => $heads, 'rows' => $rows, 'totals' => self::totals($rows, count($heads), [12, 13, 14, 15])];
     }
 
     private static function daily(Filters $f): array
     {
         [$w, $p] = $f->studentWhere(false);
         $rows = [];
-        foreach (qa("SELECT p.paid_on d, COUNT(*) n, SUM(IF(s.gender='Male',p.amount,0)) male, SUM(IF(s.gender='Female',p.amount,0)) female,
+        fee_kind_ready();
+        foreach (qa("SELECT p.paid_on d, COUNT(*) n, SUM(COALESCE(k.adm,0)) adm, SUM(p.amount-COALESCE(k.adm,0)) tui, SUM(IF(s.gender='Male',p.amount,0)) male, SUM(IF(s.gender='Female',p.amount,0)) female,
                      SUM(IF(p.method='Cash',p.amount,0)) cash, SUM(IF(p.method<>'Cash',p.amount,0)) oth, SUM(p.amount) t
-                     FROM payments p JOIN students s ON s.id=p.student_id JOIN courses c ON c.id=s.course_id
+                     FROM payments p JOIN students s ON s.id=p.student_id JOIN courses c ON c.id=s.course_id LEFT JOIN (" . PAY_SPLIT_SQL . ") k ON k.payment_id=p.id
                      WHERE p.voided=0 AND p.paid_on BETWEEN ? AND ? AND $w GROUP BY p.paid_on ORDER BY p.paid_on", array_merge([$f->from, $f->to], $p)) as $x)
-            $rows[] = [$x['d'], (int)$x['n'], (float)$x['male'], (float)$x['female'], (float)$x['cash'], (float)$x['oth'], (float)$x['t']];
-        $heads = ['Date', 'Receipts', 'From male students', 'From female students', 'Cash', 'Other methods', 'Total'];
-        return ['heads' => $heads, 'rows' => $rows, 'totals' => self::totals($rows, count($heads), [1, 2, 3, 4, 5, 6])];
+            $rows[] = [$x['d'], (int)$x['n'], (float)$x['adm'], (float)$x['tui'], (float)$x['male'], (float)$x['female'], (float)$x['cash'], (float)$x['oth'], (float)$x['t']];
+        $heads = ['Date', 'Receipts', 'Admission fee', 'Tuition fee', 'From male students', 'From female students', 'Cash', 'Other methods', 'Total'];
+        return ['heads' => $heads, 'rows' => $rows, 'totals' => self::totals($rows, count($heads), [1, 2, 3, 4, 5, 6, 7, 8])];
     }
 
     private static function pending(Filters $f, bool $overdueOnly): array
@@ -85,9 +135,10 @@ final class Report
         [$w, $p] = $f->studentWhere(); [$h, $hp] = $f->feeHaving();
         $rows = [];
         foreach (qa(FIN_SQL . " WHERE $w GROUP BY s.id HAVING " . ($overdueOnly ? 'overdue>0' : 'remaining>0') . " AND $h ORDER BY overdue DESC, s.name", array_merge($p, $hp)) as $x)
-            $rows[] = [$x['student_no'], $x['name'], $x['father_name'], $x['gender'], $x['course_name'], $x['batch_name'], $x['shift_name'], $x['phone'], (float)$x['fee'], (float)$x['paid'], (float)$x['remaining'], (float)$x['overdue'], $x['next_due']];
-        $heads = ['Student ID', 'Student', 'Father', 'Gender', 'Course', 'Batch', 'Shift', 'Phone', 'Net fee', 'Paid', 'Remaining', 'Overdue', 'Next due'];
-        return ['heads' => $heads, 'rows' => $rows, 'totals' => self::totals($rows, count($heads), [8, 9, 10, 11])];
+            $rows[] = [$x['student_no'], $x['name'], $x['father_name'], $x['gender'], $x['course_name'], $x['batch_name'], $x['shift_name'], $x['phone'], (float)$x['fee'], (float)$x['paid'],
+                       (float)$x['adm_fee'] - (float)$x['adm_paid'], (float)$x['tui_fee'] - (float)$x['tui_paid'], (float)$x['remaining'], (float)$x['overdue'], $x['next_due']];
+        $heads = ['Student ID', 'Student', 'Father', 'Gender', 'Course', 'Batch', 'Shift', 'Phone', 'Net fee', 'Paid', 'Admission due', 'Tuition due', 'Remaining', 'Overdue', 'Next due'];
+        return ['heads' => $heads, 'rows' => $rows, 'totals' => self::totals($rows, count($heads), [8, 9, 10, 11, 12, 13])];
     }
 
     private static function students(Filters $f): array

@@ -7,7 +7,7 @@
   <h2 class="h4">About this course</h2>
   <p><?= $c['description'] ? nl2br(e($c['description'])) : e($c['name'] . ' is offered at ' . S('site_name') . '. Contact the office for the full outline.') ?></p>
   <div class="row g-3 my-2">
-    <?php foreach ([['bi-clock', 'Duration', $c['duration'] ?: '—'], ['bi-sun', 'Timings / shifts', $c['shifts'] ?: 'Ask office'], ['bi-wallet2', 'Fee', (float)$c['total_fee'] > 0 ? cur() . ' ' . money($c['total_fee']) : 'Contact for fee'], ['bi-calendar-check', 'Installments', $inst > 1 ? "$inst easy installments" : 'One payment']] as [$ic, $l, $v]): ?>
+    <?php foreach ([['bi-clock', 'Duration', $c['duration'] ?: '—'], ['bi-sun', 'Timings / shifts', $c['shifts'] ?: 'Ask office'], ['bi-wallet2', 'Fee', (float)$c['total_fee'] > 0 ? cur() . ' ' . money($c['total_fee']) . ((float)($c['admission_fee'] ?? 0) > 0 ? ' (admission ' . money($c['admission_fee']) . ')' : '') : 'Contact for fee'], ['bi-calendar-check', 'Installments', $inst > 1 ? "$inst easy installments" : 'One payment']] as [$ic, $l, $v]): ?>
     <div class="col-6 col-md-3"><div class="feat h-100"><i class="bi <?= $ic ?>"></i><b><?= e($l) ?></b><span><?= e($v) ?></span></div></div><?php endforeach; ?>
   </div>
   <?php if ($c['open']): ?><a class="btn btn-site btn-lg" href="<?= BASE_URL ?>apply.php?course=<?= (int)$c['id'] ?>"><i class="bi bi-pencil-square"></i> Apply for <?= e($c['name']) ?></a>

@@ -16,7 +16,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $text = ['site_name', 'site_short', 'tagline', 'phone', 'email', 'address', 'site_url', 'whatsapp', 'about', 'receipt_footer', 'currency', 'student_prefix', 'doc_ext', 'reminder_days', 'tax_mode', 'tax_name', 'ntn',
                      'smtp_host', 'smtp_port', 'smtp_secure', 'smtp_user', 'mail_from', 'sms_api_url', 'sms_api_post'];
             $num = ['max_image_mb', 'max_doc_mb', 'tax_rate', 'id_valid_years'];
-            $chk = ['reminders_enabled', 'auto_reminders', 'id_need_payment', 'admissions_open', 'smtp_noverify', 'sms_auto'];
+            $chk = ['reminders_enabled', 'auto_reminders', 'id_need_payment', 'admissions_open', 'smtp_noverify', 'sms_auto', 'student_full_edit'];
             foreach (['site_url'] as $k) if (post($k) !== '' && !preg_match('#^https?://[^\s"<>]+$#i', post($k))) throw new RuntimeException('Link is not valid: ' . $k);
             foreach ($text as $k) set_setting($k, $k === 'history' ? mb_substr(str_replace("\r\n", "\n", (string)($_POST['history'] ?? '')), 0, 8000) : mb_substr(post($k), 0, 2000));
             $tpl = str_replace("\r\n", "\n", trim((string)($_POST['wa_template'] ?? ''))); set_setting('wa_template', $tpl === '' || $tpl === REMIND_TEMPLATE ? '' : $tpl);
@@ -50,6 +50,10 @@ f_check('admissions_open', 'Admissions open (master switch for website Apply but
 <?php f_input('currency', 'Currency', S('currency', 'PKR'), 'text', '', 'col-md-3'); f_input('student_prefix', 'Student ID prefix', S('student_prefix', 'TC'), 'text', '', 'col-md-3'); f_input('id_valid_years', 'ID card valid (years)', S('id_valid_years', 1), 'number', 'step="0.5" min="0.5"', 'col-md-3');
 f_check('id_need_payment', 'ID card only after first fee payment', S('id_need_payment', '1') === '1', 'col-md-3'); f_input('receipt_footer', 'Receipt footer text', S('receipt_footer'), 'text', '', 'col-12'); ?></div></div></div>
 
+<div class="card mb-3" id="student-profile"><div class="card-header"><i class="bi bi-person-gear"></i> Student portal — profile editing</div><div class="card-body"><div class="row g-3">
+<?php f_check('student_full_edit', 'Students can edit their FULL profile (name, father name, CNIC, date of birth, gender, address, education)', S('student_full_edit', '0') === '1', 'col-12'); ?>
+<div class="col-12 small text-muted"><b>Off:</b> students can change only email, phone, photo and password. <b>On:</b> they can also correct their personal details.
+Fees, course, batch, shift, admission date, status and student ID can <b>never</b> be changed by students. Every change is saved in Logs (who changed what).</div></div></div></div>
 <div class="card mb-3"><div class="card-header">Upload limits (assignments, photos, gallery)</div><div class="card-body"><div class="row g-3">
 <?php f_input('max_image_mb', 'Max image size (MB, min 15 — photos are auto-shrunk)', S('max_image_mb', 15), 'number', 'step="1" min="15"', 'col-md-3'); f_input('max_doc_mb', 'Max document size (MB)', S('max_doc_mb', 5), 'number', 'step="0.5" min="0.1"', 'col-md-3'); f_input('doc_ext', 'Allowed document types', S('doc_ext'), 'text', '', 'col-md-6'); ?>
 <div class="col-12 small text-muted">Server limit right now: upload_max_filesize = <b><?= e(ini_get('upload_max_filesize')) ?></b>, post_max_size = <b><?= e(ini_get('post_max_size')) ?></b>. Photos are compressed in the browser before upload (usually under 500 KB) and resized again on the server, so big mobile photos work even with a 2M server limit. Documents still need the server limit to be big enough (raise it in php.ini / cPanel "MultiPHP INI Editor").</div></div></div></div>

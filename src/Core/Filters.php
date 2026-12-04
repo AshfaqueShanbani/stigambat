@@ -15,6 +15,7 @@ final class Filters
 
     public string $from = ''; public string $to = '';
     public int $course = 0; public int $batch = 0; public int $shift = 0; public int $year = 0;
+    public string $group = 'institute';
     public string $gender = ''; public string $fee = ''; public string $status = 'active'; public string $inst = ''; public string $method = ''; public string $q = '';
 
     public static function fromArray(array $in, string $defaultStatus = 'active'): self
@@ -27,6 +28,7 @@ final class Filters
         foreach (['course', 'batch', 'shift', 'year'] as $k) $f->$k = is_scalar($in[$k] ?? 0) ? max(0, (int)($in[$k] ?? 0)) : 0;
         $g = is_scalar($in['gender'] ?? '') ? (string)($in['gender'] ?? '') : '';
         $f->gender = isset(self::GENDERS[$g]) ? $g : '';
+        $f->group = ($in['group'] ?? '') === 'course' ? 'course' : 'institute';
         $fe = is_scalar($in['fee'] ?? '') ? (string)($in['fee'] ?? '') : '';
         $f->fee = isset(self::FEE[$fe]) ? $fe : '';
         $s = is_scalar($in['status'] ?? null) ? (string)$in['status'] : $defaultStatus;
@@ -76,7 +78,7 @@ final class Filters
     public function query(array $extra = []): string
     {
         $a = ['from' => $this->from, 'to' => $this->to, 'course' => $this->course ?: null, 'batch' => $this->batch ?: null, 'shift' => $this->shift ?: null,
-              'gender' => $this->gender ?: null, 'fee' => $this->fee ?: null, 'status' => $this->status, 'inst' => $this->inst ?: null, 'method' => $this->method ?: null,
+              'gender' => $this->gender ?: null, 'fee' => $this->fee ?: null, 'group' => $this->group === 'course' ? 'course' : null, 'status' => $this->status, 'inst' => $this->inst ?: null, 'method' => $this->method ?: null,
               'q' => $this->q !== '' ? $this->q : null, 'year' => $this->year ?: null];
         return http_build_query(array_filter($extra + $a, static fn($v) => $v !== null && $v !== ''));
     }

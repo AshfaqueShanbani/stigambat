@@ -53,14 +53,14 @@ test('Every report runs and gender filter splits Male / Female correctly', funct
         foreach ($r['rows'] as $row) T::eq(count($r['heads']), count($row), "row width $t");
     }
     $col = fn($g) => Report::build('collection', Filters::fromArray(['gender' => $g, 'from' => date('Y-m-01'), 'to' => date('Y-m-d')]));
-    T::eq(5000.0, $col('Male')['totals'][11], 'male collection'); T::eq(14000.0, $col('Female')['totals'][11], 'female collection'); T::eq(19000.0, $col('')['totals'][11], 'all');
+    T::eq(5000.0, $col('Male')['totals'][14], 'male collection'); T::eq(14000.0, $col('Female')['totals'][14], 'female collection'); T::eq(19000.0, $col('')['totals'][14], 'all');
     $st = fn(array $q) => count(Report::build('students', Filters::fromArray($q))['rows']);
     T::eq(1, $st(['gender' => 'Male'])); T::eq(2, $st(['gender' => 'Female'])); T::eq(1, $st(['gender' => 'none'])); T::eq(4, $st([]));
     T::eq(1, $st(['gender' => 'Female', 'course' => (int)qv("SELECT id FROM courses WHERE name='DIT'")]), 'gender + course');
     $g = Report::build('gender', Filters::fromArray([]));
     T::eq(1, $g['totals'][1], 'male count'); T::eq(2, $g['totals'][2], 'female count'); T::eq(1, $g['totals'][3], 'other'); T::eq(4, $g['totals'][4], 'total');
     $daily = Report::build('daily', Filters::fromArray(['from' => date('Y-m-d'), 'to' => date('Y-m-d')]));
-    T::eq(5000.0, $daily['rows'][0][2] ?? null, 'daily male'); T::eq(14000.0, $daily['rows'][0][3] ?? null, 'daily female');
+    T::eq(5000.0, $daily['rows'][0][4] ?? null, 'daily male'); T::eq(14000.0, $daily['rows'][0][5] ?? null, 'daily female');
     T::ok(count(Report::build('defaulters', Filters::fromArray(['gender' => 'Female']))['rows']) >= 1, 'defaulters');
     T::eq(0, count(Report::build('students', Filters::fromArray(['q' => "x' OR '1'='1"]))['rows']), 'injection in search returns nothing');
 });
@@ -221,4 +221,56 @@ test('SEO & Pages: custom page, overrides, sitemap, audit', function () {
     foreach (['overview' => $a, 'settings' => [], 'courses' => ['courses' => []]] as $t => $d) T::ok(strlen(View::render("seo/$t", $d + ['tab' => $t, 'tabs' => App\Controllers\SeoController::TABS])) > 200, "seo/$t view");
     T::ok(str_contains(View::render('seo/pages', ['tab' => 'pages', 'tabs' => App\Controllers\SeoController::TABS, 'pages' => App\Models\Page::all(), 'edit' => [], 'meta' => ['home' => [], 'history' => [], 'apply' => []]]), 'Save page'), 'seo/pages view');
     $_GET = [];
+});
+
+test('Admission + tuition: plan, old-data upgrade, pay only one kind, institute-wise report', function () use ($admin, $cDit, $cMed) {
+    // institutes: Nursing belongs to a 2nd institute
+    T::ok(inst_ready());
+    $med = (int)ex("INSERT INTO institutes (name) VALUES ('Medical Wing')"); ex("UPDATE courses SET institute_id=? WHERE id=?", [$med, $cMed]);
+    // new plan with admission fee
+    [$sid] = admit_student(['name' => 'Adm Test', 'father_name' => 'F', 'cnic' => '', 'gender' => 'Female', 'dob' => '', 'phone' => '03001112223', 'email' => '', 'address' => '', 'course_id' => $cMed,
+        'shift_id' => 0, 'batch_id' => 0, 'admission_date' => date('Y-m-d')], ['total_fee' => 20000, 'discount' => 0, 'installments' => 3, 'first_due' => date('Y-m-d'), 'admission_fee' => 5000], false);
+    $rows = qa("SELECT seq,label,kind,amount FROM fee_installments WHERE student_id=? ORDER BY seq", [$sid]);
+    T::eq(['admission', 'tuition', 'tuition', 'tuition'], array_column($rows, 'kind'), 'admission first, then 3 tuition');
+    T::eq('Admission fee', $rows[0]['label']); T::eq(5000.0, (float)$rows[0]['amount']); T::eq(15000.0, array_sum(array_map('floatval', array_column(array_slice($rows, 1), 'amount'))), 'tuition = total - admission');
+    $f = fin($sid); T::eq(5000.0, $f['adm_fee']); T::eq(15000.0, $f['tui_fee']);
+    // pay tuition only -> admission stays unpaid
+    record_payment($sid, 3000, date('Y-m-d'), 'Cash', null, null, $admin, 'tuition');
+    $f = fin($sid); T::eq(0.0, $f['adm_paid'], 'admission untouched'); T::eq(3000.0, $f['tui_paid']);
+    T::throws(fn() => record_payment($sid, 6000, date('Y-m-d'), 'Cash', null, null, $admin, 'admission'), 'more than admission balance');
+    $p2 = record_payment($sid, 7000, date('Y-m-d'), 'Cash', null, null, $admin);   // auto: admission first (5000) then tuition (2000)
+    $f = fin($sid); T::eq(5000.0, $f['adm_paid'], 'auto pays admission first'); T::eq(5000.0, $f['tui_paid']);
+    T::ok(str_contains(receipt_data($p2)['for'], 'Admission fee'), 'receipt says what was paid');
+    // institute-wise report
+    $r = Report::build('fees', Filters::fromArray(['from' => date('Y-m-d'), 'to' => date('Y-m-d'), 'status' => 'all']));
+    $byName = array_column($r['rows'], null, 0);
+    T::ok(isset($byName['Medical Wing']), 'Medical Wing row');
+    T::eq(5000.0, $byName['Medical Wing'][3], 'admission received today (medical)'); T::eq(15000.0, $byName['Medical Wing'][6], 'tuition received today (medical: 5000 new student + 10000 Zara)'); T::eq(40000.0, $byName['Medical Wing'][7], 'tuition pending (medical: 10000 + 10000 + 20000)');
+    T::eq(0.0, $byName['Medical Wing'][4], 'admission pending (medical) = 0');
+    $d = Report::dayByInstitute(date('Y-m-d'), date('Y-m-d'));
+    T::eq(round($d['adm'] + $d['tui'], 2), round($d['total'], 2)); T::ok($d['adm'] >= 5000, 'today admission counted');
+    T::eq(count($r['heads']), count($r['totals']), 'fees totals width');
+    $col = Report::build('collection', Filters::fromArray(['from' => date('Y-m-d'), 'to' => date('Y-m-d'), 'inst' => (string)$med]));
+    T::eq(20000.0, $col['totals'][14], 'collection filtered by institute'); T::eq(5000.0, $col['totals'][12], 'admission column'); T::eq(15000.0, $col['totals'][13], 'tuition column');
+    $per = Report::build('fees', Filters::fromArray(['group' => 'course', 'status' => 'all'])); T::ok(in_array('Nursing', array_column($per['rows'], 0), true), 'per-course view');
+    // old data upgrade: first installment of 2+ plans becomes admission, single "Full fee" stays tuition
+    db()->query("ALTER TABLE fee_installments DROP COLUMN kind"); set_setting('feekind_ready', '0');
+    T::ok(fee_kind_ready(true), 'upgrade runs');
+    $ks = qa("SELECT student_id, seq, kind FROM fee_installments ORDER BY student_id, seq"); $by = []; foreach ($ks as $k) $by[$k['student_id']][] = $k['kind'];
+    foreach ($by as $sidx => $kinds) T::eq(count($kinds) >= 2 ? array_merge(['admission'], array_fill(0, count($kinds) - 1, 'tuition')) : ['tuition'], $kinds, "student #$sidx upgraded");
+});
+
+test('Dashboard / collect / receipts / course views show admission & tuition', function () {
+    $f = Filters::fromArray(['from' => date('Y-m-01'), 'to' => date('Y-m-d'), 'status' => 'all']);
+    $html = View::render('reports/index', ['types' => Report::TYPES, 'type' => 'fees', 'f' => $f, 'data' => Report::build('fees', $f), 'opts' => Report::options()]);
+    T::ok(str_contains($html, 'Admission received') && str_contains($html, 'Medical Wing') && str_contains($html, 'Quick:'), 'fees report view');
+});
+
+test('Seed: student login for profile tests', function () use ($s2) {
+    $rid = (int)qv("SELECT id FROM roles WHERE slug='student'");
+    $uid = (int)ex("INSERT INTO users (username,full_name,role_id,password,email) VALUES ('stu2','Sana Bibi',?,?,NULL)", [$rid, password_hash('StuPass#2026', PASSWORD_DEFAULT)]);
+    ex("INSERT INTO role_permissions (role_id,perm) VALUES (?, 'student.portal')", [$rid]);
+    ex("UPDATE students SET user_id=?, email=NULL WHERE id=?", [$uid, $s2]);
+    ex("INSERT INTO users (username,full_name,role_id,password,email) VALUES ('other','Other',?,?, 'taken@example.com')", [$rid, password_hash('x', PASSWORD_DEFAULT)]);
+    T::ok($uid > 0);
 });

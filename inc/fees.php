@@ -13,12 +13,42 @@ function new_receipt_no(): string {
     do { $no = sprintf('%s-%05d', $p, $n++); } while (qv("SELECT 1 FROM payments WHERE receipt_no=?", [$no]));
     return $no;
 }
+/**
+ * Admission fee vs tuition fee (v7). Every installment has kind = 'admission' or 'tuition'; courses have a default admission fee.
+ * One-time upgrade of old data: for students with 2+ installments, the FIRST installment becomes the admission fee, the rest stay tuition.
+ * Students with a single "Full fee" installment stay tuition (change it per student on the student page if needed).
+ */
+function fee_kind_ready(bool $force = false): bool {
+    static $ok = null; if ($ok !== null && !$force) return $ok;
+    if (!$force && S('feekind_ready') === '1') return $ok = true;
+    try {
+        $c = db();
+        if (!$c->query("SHOW COLUMNS FROM `" . tbl('fee_installments') . "` LIKE 'kind'")->num_rows) {
+            $c->query("ALTER TABLE `" . tbl('fee_installments') . "` ADD COLUMN kind VARCHAR(12) NOT NULL DEFAULT 'tuition', ADD KEY k_kind (kind)");
+            $c->query("UPDATE `" . tbl('fee_installments') . "` i JOIN (SELECT student_id, MIN(seq) s FROM `" . tbl('fee_installments') . "` GROUP BY student_id HAVING COUNT(*) >= 2) f
+                       ON f.student_id=i.student_id AND i.seq=f.s SET i.kind='admission'");
+        }
+        if (!$c->query("SHOW COLUMNS FROM `" . tbl('courses') . "` LIKE 'admission_fee'")->num_rows) $c->query("ALTER TABLE `" . tbl('courses') . "` ADD COLUMN admission_fee DECIMAL(12,2) NOT NULL DEFAULT 0");
+        set_setting('feekind_ready', '1'); audit('upgrade', 'admission / tuition fee split');
+        return $ok = true;
+    } catch (Throwable $e) { return $ok = false; }
+}
+const FEE_KINDS = ['admission' => 'Admission fee', 'tuition' => 'Tuition fee'];
+
+/** SQL: per payment, how much went to admission vs tuition. Join as: LEFT JOIN (PAY_SPLIT_SQL) k ON k.payment_id=p.id  → adm = COALESCE(k.adm,0), tuition = p.amount - adm */
+const PAY_SPLIT_SQL = "SELECT pa.payment_id, SUM(IF(fi.kind='admission', pa.amount, 0)) adm FROM payment_allocations pa JOIN fee_installments fi ON fi.id=pa.installment_id GROUP BY pa.payment_id";
+
 function new_app_ref(): string { return 'APP' . date('y') . strtoupper(bin2hex(random_bytes(3))); }
 
-/** Create installment schedule. Amounts split evenly; remainder goes to installment 1. */
-function build_plan(int $sid, float $net, int $n, string $firstDue, int $dueDay = 0): void {
+/** Create installment schedule. $admission > 0 → a separate "Admission fee" installment first (due on $firstDue);
+ *  the rest (tuition) is split evenly over $n installments; remainder goes to installment 1. */
+function build_plan(int $sid, float $net, int $n, string $firstDue, int $dueDay = 0, float $admission = 0): void {
+    fee_kind_ready();
     $n = max(1, min(60, $n));
     ex("DELETE FROM fee_installments WHERE student_id=?", [$sid]);
+    if ($net <= 0) return;
+    $admission = round(min(max(0, $admission), $net), 2); $off = 0;
+    if ($admission > 0) { ex("INSERT INTO fee_installments (student_id,seq,label,due_date,amount,kind) VALUES (?,1,'Admission fee',?,?,'admission')", [$sid, (new DateTime($firstDue))->format('Y-m-d'), $admission]); $net = round($net - $admission, 2); $off = 1; }
     if ($net <= 0) return;
     $base = floor($net / $n); $first = $net - $base * ($n - 1);
     for ($i = 0; $i < $n; $i++) {
@@ -26,19 +56,19 @@ function build_plan(int $sid, float $net, int $n, string $firstDue, int $dueDay 
         $day = $dueDay > 0 ? $dueDay : (int)(new DateTime($firstDue))->format('j');
         $d->setDate((int)$d->format('Y'), (int)$d->format('n'), min($day, (int)$d->format('t')));
         if ($i === 0) $d = new DateTime($firstDue);
-        ex("INSERT INTO fee_installments (student_id,seq,label,due_date,amount) VALUES (?,?,?,?,?)",
-           [$sid, $i + 1, $n === 1 ? 'Full fee' : 'Installment ' . ($i + 1) . '/' . $n, $d->format('Y-m-d'), (float)($i ? $base : $first)]);
+        ex("INSERT INTO fee_installments (student_id,seq,label,due_date,amount,kind) VALUES (?,?,?,?,?,'tuition')",
+           [$sid, $i + 1 + $off, $n === 1 ? ($off ? 'Tuition fee' : 'Full fee') : 'Installment ' . ($i + 1) . '/' . $n, $d->format('Y-m-d'), (float)($i ? $base : $first)]);
     }
 }
 
 /** Admin only: rebuild the fee plan of a student who ALREADY paid. Existing (non-voided) payments are kept and re-applied, oldest first, to the new installments. */
-function replan_with_payments(int $sid, float $net, int $n, string $firstDue, int $dueDay = 0): void {
+function replan_with_payments(int $sid, float $net, int $n, string $firstDue, int $dueDay = 0, float $admission = 0): void {
     $pays = qa("SELECT id, amount FROM payments WHERE student_id=? AND voided=0 ORDER BY paid_on, id", [$sid]);
     $paid = array_sum(array_map(fn($p) => (float)$p['amount'], $pays));
     if ($paid > $net + 0.001) throw new RuntimeException('Net fee (' . money($net) . ') cannot be less than what the student already paid (' . money($paid) . '). Void the extra payment first.');
     $db = db(); $db->begin_transaction();
     try {
-        build_plan($sid, $net, $n, $firstDue, $dueDay);          // deletes old installments (and their allocations) and creates the new ones
+        build_plan($sid, $net, $n, $firstDue, $dueDay, $admission);          // deletes old installments (and their allocations) and creates the new ones
         $rows = qa("SELECT id, amount FROM fee_installments WHERE student_id=? ORDER BY due_date, seq", [$sid]); $room = [];
         foreach ($rows as $r) $room[(int)$r['id']] = (float)$r['amount'];
         foreach ($pays as $p) {
@@ -59,7 +89,9 @@ function replan_with_payments(int $sid, float $net, int $n, string $firstDue, in
 function fin(int $sid): array {
     $r = q1("SELECT COALESCE(SUM(amount),0) fee, COALESCE(SUM(paid),0) paid, COALESCE(SUM(amount-paid),0) remaining,
              COALESCE(SUM(CASE WHEN due_date<=CURDATE() AND status<>'paid' THEN amount-paid END),0) overdue,
-             MIN(CASE WHEN status<>'paid' THEN due_date END) next_due
+             MIN(CASE WHEN status<>'paid' THEN due_date END) next_due,
+             COALESCE(SUM(IF(kind='admission',amount,0)),0) adm_fee, COALESCE(SUM(IF(kind='admission',paid,0)),0) adm_paid,
+             COALESCE(SUM(IF(kind='admission',0,amount)),0) tui_fee, COALESCE(SUM(IF(kind='admission',0,paid)),0) tui_paid
              FROM fee_installments WHERE student_id=?", [$sid]);
     return array_map(fn($v) => is_numeric($v) ? (float)$v : $v, $r);
 }
@@ -67,7 +99,9 @@ function fin(int $sid): array {
 const FIN_SQL = "SELECT s.*, c.name course_name, b.name batch_name, sh.name shift_name,
     COALESCE(SUM(i.amount),0) fee, COALESCE(SUM(i.paid),0) paid, COALESCE(SUM(i.amount-i.paid),0) remaining,
     COALESCE(SUM(CASE WHEN i.due_date<=CURDATE() AND i.status<>'paid' THEN i.amount-i.paid END),0) overdue,
-    MIN(CASE WHEN i.status<>'paid' THEN i.due_date END) next_due
+    MIN(CASE WHEN i.status<>'paid' THEN i.due_date END) next_due,
+    COALESCE(SUM(IF(i.kind='admission',i.amount,0)),0) adm_fee, COALESCE(SUM(IF(i.kind='admission',i.paid,0)),0) adm_paid,
+    COALESCE(SUM(IF(i.kind='admission',0,i.amount)),0) tui_fee, COALESCE(SUM(IF(i.kind='admission',0,i.paid)),0) tui_paid
     FROM students s JOIN courses c ON c.id=s.course_id
     LEFT JOIN batches b ON b.id=s.batch_id LEFT JOIN shifts sh ON sh.id=s.shift_id
     LEFT JOIN fee_installments i ON i.student_id=s.id ";
@@ -84,14 +118,16 @@ function tax_calc(float $amt): array {
 }
 
 /** Record a payment, allocate it to the oldest unpaid installments. Returns payment id. */
-function record_payment(int $sid, float $amount, string $paidOn, string $method, ?string $ref, ?string $remarks, ?int $by): int {
+function record_payment(int $sid, float $amount, string $paidOn, string $method, ?string $ref, ?string $remarks, ?int $by, string $only = ''): int {
+    fee_kind_ready();
+    $only = isset(FEE_KINDS[$only]) ? $only : '';
     $amount = round($amount, 2);
     if ($amount <= 0) throw new RuntimeException('Amount must be greater than zero.');
     $db = db(); $db->begin_transaction();
     try {
-        $rows = qa("SELECT id, amount, paid FROM fee_installments WHERE student_id=? AND status<>'paid' ORDER BY due_date, seq FOR UPDATE", [$sid]);
+        $rows = qa("SELECT id, amount, paid FROM fee_installments WHERE student_id=? AND status<>'paid'" . ($only ? " AND kind=?" : '') . " ORDER BY " . ($only ? '' : "kind='admission' DESC, ") . "due_date, seq FOR UPDATE", $only ? [$sid, $only] : [$sid]);
         $remaining = array_sum(array_map(fn($r) => $r['amount'] - $r['paid'], $rows));
-        if ($amount > $remaining + 0.001) throw new RuntimeException('Amount (' . money($amount) . ') is more than the remaining balance (' . money($remaining) . ').');
+        if ($amount > $remaining + 0.001) throw new RuntimeException('Amount (' . money($amount) . ') is more than the remaining ' . ($only ? strtolower(FEE_KINDS[$only]) . ' ' : '') . 'balance (' . money($remaining) . ').');
         [$rate, $tax] = tax_calc($amount);
         $pid = 0;
         for ($try = 0; $try < 5 && !$pid; $try++) {
@@ -158,7 +194,7 @@ function admit_student(array $d, array $plan, bool $createUser = true): array {
         $sid = (int)ex("INSERT INTO students (student_no,user_id,application_id,name,father_name,cnic,gender,dob,phone,email,address,photo,course_id,shift_id,batch_id,admission_date,total_fee,discount,net_fee,valid_upto)
             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", [$no, $uid, $d['application_id'] ?? null, $d['name'], $d['father_name'] ?: null, $d['cnic'] ?: null, $d['gender'] ?: null, $d['dob'] ?: null, $d['phone'] ?: null, $d['email'] ?: null, $d['address'] ?: null,
             $d['photo'] ?? null, (int)$d['course_id'], $d['shift_id'] ?: null, $d['batch_id'] ?: null, $d['admission_date'], (float)$plan['total_fee'], (float)$plan['discount'], (float)$net, $valid]);
-        build_plan($sid, $net, (int)$plan['installments'], $plan['first_due'], (int)($plan['due_day'] ?? 0));
+        build_plan($sid, $net, (int)$plan['installments'], $plan['first_due'], (int)($plan['due_day'] ?? 0), (float)($plan['admission_fee'] ?? 0));
         $db->commit(); return [$sid, $no, $pw];
     } catch (Throwable $e) { $db->rollback(); throw $e; }
 }

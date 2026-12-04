@@ -300,6 +300,9 @@ require_once __DIR__ . '/layout.php';
 require_once __DIR__ . '/fees.php';
 require_once __DIR__ . '/mail.php';
 
+// ── One-time database upgrade: admission / tuition fee split (runs once, then only a settings flag is checked) ──
+if (!defined('TESTING') && defined('DB_HOST') && S('feekind_ready') !== '1') fee_kind_ready();
+
 // ── Maintenance mode (Developer Console > Tools): everyone except the Developer sees a "back soon" page ──
 if (PHP_SAPI !== 'cli' && !defined('TESTING') && !defined('NO_SESSION') && S('maintenance') === '1') {
     $__s = basename((string)($_SERVER['SCRIPT_NAME'] ?? ''));

@@ -85,7 +85,7 @@ $ok(req($base . 'app/security.php', ['jar' => $anon])['code'] === 302, 'anonymou
 
 // ── v6: receipts filters/export, courses, students fee filter + bulk gender, QR verify + scanner ──
 $pr = req($base . 'app/payments.php?gender=Female&from=2026-01-01');
-$ok($pr['code'] === 200 && str_contains($pr['body'], 'From female students'), 'All Receipts page with gender filter');
+$ok($pr['code'] === 200 && str_contains($pr['body'], 'bi-gender-female') && str_contains($pr['body'], "value='Female' selected"), 'All Receipts page with gender filter');
 $px = req($base . 'app/payments.php?export=xlsx&from=2026-01-01'); $ok(stripos($px['head'], 'spreadsheetml') !== false, 'All Receipts Excel');
 $ok(str_starts_with(req($base . 'app/payments.php?export=pdf')['body'], '%PDF'), 'All Receipts PDF');
 $cr = req($base . 'app/courses.php'); $ok($cr['code'] === 200 && str_contains($cr['body'], 'course-card'), 'Courses card design');
@@ -126,6 +126,43 @@ $ok(str_contains(req($base . 'index.php?r=sitemap', ['jar' => $anon])['body'], '
 $st = req($base . 'app/settings.php'); req($base . 'app/settings.php', ['post' => ['_csrf' => $csrf($st['body']), 'site_name' => 'Test Institute']]);
 $sdb = new mysqli('127.0.0.1', 'root', '', 'stigambat_test');
 $ok($sdb->query("SELECT v FROM settings WHERE k='seo_description'")->fetch_row()[0] === 'E2E institute description for Google' && $sdb->query("SELECT v FROM settings WHERE k='facebook_url'")->fetch_row()[0] !== '', 'saving Settings does not wipe SEO settings');
+
+// ── admission / tuition, institute-wise ──
+$db2 = req($base . 'app/dashboard.php'); $ok(str_contains($db2['body'], 'Today admission fee') && str_contains($db2['body'], 'Institute-wise collection') && str_contains($db2['body'], 'Medical Wing'), 'dashboard: today admission/tuition + institute table');
+$fr = req($base . 'app/reports.php?r=fees&status=all'); $ok($fr['code'] === 200 && str_contains($fr['body'], 'Admission received') && str_contains($fr['body'], 'Quick:'), 'institute-wise fees report + quick dates');
+$fx2 = req($base . 'app/reports.php?r=fees&status=all&export=xlsx'); try { $ok(str_contains(App\Services\Zip::read($fx2['body'])['xl/worksheets/sheet1.xml'], 'Tuition pending'), 'fees report Excel'); } catch (Throwable $e) { $ok(false, 'fees report Excel'); }
+$pr2 = req($base . 'app/payments.php?from=' . date('Y-m-d') . '&to=' . date('Y-m-d')); $ok(str_contains($pr2['body'], 'Admission fee') && str_contains($pr2['body'], 'Tuition fee') && str_contains($pr2['body'], 'Quick:'), 'All Receipts admission/tuition split');
+$cl = req($base . 'app/collect.php?s=' . rawurlencode('TC' . date('y') . '-0005')); $ok(str_contains($cl['body'], 'This payment is for') && str_contains($cl['body'], 'Admission fee due') && str_contains($cl['body'], 'My collection today'), 'collect page: admission / tuition choice');
+$ok(str_contains(req($base . 'app/courses.php?edit=' . 1)['body'], 'Admission fee (part of total)'), 'course form has admission fee');
+
+// ── student profile: email update, full-edit switch, fees never editable ──
+$sj = tempnam(sys_get_temp_dir(), 'st'); $sdb3 = new mysqli('127.0.0.1', 'root', '', 'stigambat_test');
+$sdb3->query("UPDATE settings SET v='0' WHERE k='student_full_edit'");
+$lp = req($base . 'login.php', ['jar' => $sj, 'ip' => '203.0.113.31']); req($base . 'login.php', ['jar' => $sj, 'ip' => '203.0.113.31', 'post' => ['_csrf' => $csrf($lp['body']), 'username' => 'stu2', 'password' => 'StuPass#2026']]);
+$pf = req($base . 'app/profile.php', ['jar' => $sj, 'ip' => '203.0.113.31']); $ok($pf['code'] === 200 && str_contains($pf['body'], 'cannot be edited') && !str_contains($pf['body'], "name='name'"), 'student profile: personal fields locked when switch is off');
+$before = $sdb3->query("SELECT name, course_id, net_fee, total_fee, status, batch_id, admission_date FROM students WHERE user_id=(SELECT id FROM users WHERE username='stu2')")->fetch_assoc();
+req($base . 'app/profile.php', ['jar' => $sj, 'ip' => '203.0.113.31', 'post' => ['_csrf' => $csrf($pf['body']), 'email' => 'Sana.New@Gmail.com', 'phone' => '0301-7654321',
+    'name' => 'HACKED NAME', 'course_id' => 999, 'net_fee' => 1, 'total_fee' => 1, 'status' => 'completed', 'batch_id' => 999, 'admission_date' => '2000-01-01', 'discount' => 99999]]);
+$after = $sdb3->query("SELECT s.email, s.phone, u.email uemail, s.name, s.course_id, s.net_fee, s.total_fee, s.status, s.batch_id, s.admission_date FROM students s JOIN users u ON u.id=s.user_id WHERE u.username='stu2'")->fetch_assoc();
+$ok($after['email'] === 'sana.new@gmail.com' && $after['uemail'] === 'sana.new@gmail.com' && $after['phone'] === '0301-7654321', 'student email + phone saved in BOTH student record and login');
+$ok($after['name'] === $before['name'], 'name not changed while full edit is off');
+$ok($after['course_id'] == $before['course_id'] && $after['net_fee'] == $before['net_fee'] && $after['total_fee'] == $before['total_fee'] && $after['status'] === $before['status'] && $after['batch_id'] == $before['batch_id'] && $after['admission_date'] === $before['admission_date'], 'fees / course / status / batch can NEVER be changed by student');
+$pf = req($base . 'app/profile.php', ['jar' => $sj, 'ip' => '203.0.113.31']);
+req($base . 'app/profile.php', ['jar' => $sj, 'ip' => '203.0.113.31', 'post' => ['_csrf' => $csrf($pf['body']), 'email' => 'taken@example.com', 'phone' => '']]);
+$ok($sdb3->query("SELECT s.email FROM students s JOIN users u ON u.id=s.user_id WHERE u.username='stu2'")->fetch_row()[0] === 'sana.new@gmail.com', 'someone else\'s email refused');
+$pf = req($base . 'app/profile.php', ['jar' => $sj, 'ip' => '203.0.113.31']); $ok(str_contains($pf['body'], 'already used by another account'), 'clear message for duplicate email');
+req($base . 'app/profile.php', ['jar' => $sj, 'ip' => '203.0.113.31', 'post' => ['_csrf' => $csrf($pf['body']), 'email' => 'not-an-email', 'phone' => '']]);
+$ok(str_contains(req($base . 'app/profile.php', ['jar' => $sj, 'ip' => '203.0.113.31'])['body'], 'Email address is not valid'), 'invalid email refused');
+$sdb3->query("INSERT INTO settings (k,v) VALUES ('student_full_edit','1') ON DUPLICATE KEY UPDATE v='1'");
+$pf = req($base . 'app/profile.php', ['jar' => $sj, 'ip' => '203.0.113.31']); $ok(str_contains($pf['body'], "name='name'") && str_contains($pf['body'], 'name="edu['), 'full profile form when switch is on');
+req($base . 'app/profile.php', ['jar' => $sj, 'ip' => '203.0.113.31', 'post' => ['_csrf' => $csrf($pf['body']), 'name' => 'Sana Bibi Khan', 'father_name' => 'Abdul', 'cnic' => '45102-1234567-1', 'gender' => 'Female', 'dob' => '2005-05-05', 'address' => 'Gambat',
+    'email' => 'sana.new@gmail.com', 'phone' => '0301-7654321', 'net_fee' => 1, 'edu' => ['matric' => ['board' => 'BISE Sukkur', 'year' => '2021']]]]);
+$a2 = $sdb3->query("SELECT s.name, u.full_name, s.cnic, s.net_fee, s.education FROM students s JOIN users u ON u.id=s.user_id WHERE u.username='stu2'")->fetch_assoc();
+$ok($a2['name'] === 'Sana Bibi Khan' && $a2['full_name'] === 'Sana Bibi Khan' && $a2['cnic'] === '45102-1234567-1' && str_contains((string)$a2['education'], 'BISE Sukkur'), 'full profile saved when switch is on');
+$ok($a2['net_fee'] == $after['net_fee'], 'fees still not editable with full edit on');
+$ok(str_contains(req($base . 'app/logs.php')['body'], 'student_profile_update'), 'profile change is logged for admin');
+$sdb3->query("UPDATE settings SET v='0' WHERE k='student_full_edit'");
+$se = req($base . 'app/settings.php'); $ok(str_contains($se['body'], 'name=\'student_full_edit\''), 'switch in Settings');
 
 // ── errors are hidden from users ──
 $er = req($base . 'index.php', ['headers' => ['X-E2E-FAIL: 1'], 'jar' => $anon]);

@@ -2,6 +2,7 @@
 /** @var array $types @var string $type @var App\Core\Filters $f @var array $data @var array $opts */
 use App\Core\View;
 $show = match ($type) {
+    'fees' => ['dates', 'group', 'inst', 'course', 'batch', 'shift', 'gender', 'status'],
     'collection' => ['dates', 'gender', 'course', 'batch', 'shift', 'method', 'inst', 'q'],
     'daily' => ['dates', 'gender', 'course', 'batch', 'inst'],
     'expenses' => ['dates', 'inst', 'q'],
@@ -14,7 +15,9 @@ $qs = $f->query(['r' => $type]);
 ?>
 <div class="report-tabs mb-3"><?php foreach ($types as $k => $l): ?><a class="btn btn-sm <?= $k === $type ? 'btn-navy' : 'btn-outline-secondary' ?>" href="?r=<?= e($k) ?>"><?= e($l) ?></a><?php endforeach; ?></div>
 <?= View::render('partials/filters', ['f' => $f, 'opts' => $opts, 'show' => $show, 'hidden' => ['r' => $type], 'exportBase' => '?' . $qs]) ?>
-<?php if ($data['totals'] && $data['rows']): $nums = array_filter($data['totals'], fn($v) => is_int($v) || is_float($v)); ?>
+<?php if ($data['totals'] && $data['rows']): $nums = array_filter($data['totals'], fn($v) => is_int($v) || is_float($v));
+ $pick = ['fees' => [9, 3, 6, 4], 'collection' => [14, 12, 13], 'daily' => [8, 2, 3, 1], 'pending' => [12, 10, 11, 13], 'defaulters' => [13, 10, 11, 12]][$type] ?? null;
+ if ($pick) $nums = array_intersect_key($nums, array_flip($pick)) ; if ($pick) uksort($nums, fn($a, $b) => array_search($a, $pick) <=> array_search($b, $pick)); ?>
 <div class="row g-2 mb-3"><?php foreach (array_slice($nums, 0, 4, true) as $i => $v): ?>
   <div class="col-6 col-md-3"><div class="stat py-2"><div><div class="v fs-5"><?= is_float($v) ? e(cur()) . ' ' . money($v) : (int)$v ?></div><div class="l"><?= e($data['heads'][$i]) ?></div></div></div></div><?php endforeach; ?></div>
 <?php endif; ?>

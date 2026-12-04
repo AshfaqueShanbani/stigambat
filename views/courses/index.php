@@ -18,7 +18,7 @@ f_select('category_id', 'Category', array_column($cats, 'name', 'id'), $e['categ
 f_select('status', 'Status', ['active' => 'Active', 'inactive' => 'Inactive'], $e['status'] ?? 'active', '', 'col-md-3', null);
 if ($instOn) f_select('institute_id', 'Institute (name + logo on slip, ID card, form)', array_column(institutes(), 'name', 'id'), $e['institute_id'] ?? '', '', 'col-md-6', 'Main institute (' . S('site_name') . ')');
 f_input('duration', 'Duration', $e['duration'] ?? '', 'text', 'placeholder="6 Months"', 'col-6 col-md-3'); f_input('total_fee', 'Total fee (' . cur() . ')', $e['total_fee'] ?? 0, 'number', 'step="1" min="0"', 'col-6 col-md-3');
-f_input('installments', 'Default installments', $e['installments'] ?? 1, 'number', 'min="1" max="60"', 'col-6 col-md-3');
+f_input('admission_fee', 'Admission fee (part of total)', $e['admission_fee'] ?? 0, 'number', 'step="1" min="0"', 'col-6 col-md-3'); f_input('installments', 'Tuition installments', $e['installments'] ?? 1, 'number', 'min="1" max="60"', 'col-6 col-md-3');
 f_input('admission_start', 'Admission starts (optional)', $e['admission_start'] ?? '', 'date', '', 'col-6 col-md-3'); f_input('admission_end', 'Admission ends (optional)', $e['admission_end'] ?? '', 'date', '', 'col-6 col-md-3');
 f_check('admission_open', 'Admission open (Apply button on website)', !isset($e['admission_open']) || $e['admission_open'], 'col-md-6'); ?>
 <div class="col-md-6"><label class="form-label">Shifts available</label><div class="d-flex flex-wrap gap-2"><?php foreach ($shifts as $s): ?><label class="chip"><input type="checkbox" class="form-check-input m-0" name="shifts[]" value="<?= (int)$s['id'] ?>" <?= in_array($s['id'], $eShifts) ? 'checked' : '' ?>> <?= e($s['name']) ?></label><?php endforeach; ?></div></div>
@@ -40,6 +40,7 @@ f_check('admission_open', 'Admission open (Apply button on website)', !isset($e[
     <h3 class="cc-title"><?= e($c['name']) ?></h3>
     <div class="cc-meta"><?php if ($c['duration']): ?><span><i class="bi bi-clock"></i> <?= e($c['duration']) ?></span><?php endif; ?><span><i class="bi bi-people"></i> <?= (int)$c['n'] ?> students</span><?php if ($c['shift_names']): ?><span><i class="bi bi-sun"></i> <?= e($c['shift_names']) ?></span><?php endif; ?></div>
     <div class="cc-fee"><b><?= e(cur()) ?> <?= money($c['total_fee']) ?></b> <small class="text-muted">· <?= (int)$c['installments'] ?> installment<?= (int)$c['installments'] > 1 ? 's' : '' ?></small></div>
+    <?php if ((float)($c['admission_fee'] ?? 0) > 0): ?><div class="small text-muted mb-1">Admission <?= money($c['admission_fee']) ?> + tuition <?= money((float)$c['total_fee'] - (float)$c['admission_fee']) ?></div><?php endif; ?>
     <div class="small <?= $why ? 'text-danger' : 'text-success' ?> mb-2"><i class="bi bi-globe"></i> <?= $why ? 'Website: ' . e($why) : 'Website: Apply button shown' ?></div>
     <div class="d-flex gap-2 flex-wrap mt-auto">
      <form method="post"><?= csrf() ?><input type="hidden" name="do" value="admission"><input type="hidden" name="id" value="<?= (int)$c['id'] ?>"><button class="btn btn-sm <?= $c['admission_open'] ? 'btn-success' : 'btn-outline-secondary' ?>" title="Switch admission open / closed"><i class="bi bi-toggle-<?= $c['admission_open'] ? 'on' : 'off' ?>"></i> <?= $c['admission_open'] ? 'Open' : 'Closed' ?></button></form>

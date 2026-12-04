@@ -24,9 +24,14 @@ foreach ($show as $fld) {
         case 'dates': ?>
             <div class="col-6 col-md-3 col-xl-2"><label class="form-label small mb-1">From</label><input type="date" name="from" value="<?= e($f->from) ?>" class="form-control form-control-sm"></div>
             <div class="col-6 col-md-3 col-xl-2"><label class="form-label small mb-1">To</label><input type="date" name="to" value="<?= e($f->to) ?>" class="form-control form-control-sm"></div>
+            <?php $quick = ['Today' => [date('Y-m-d'), date('Y-m-d')], 'Yesterday' => [date('Y-m-d', strtotime('-1 day')), date('Y-m-d', strtotime('-1 day'))],
+                'This week' => [date('Y-m-d', strtotime('monday this week')), date('Y-m-d')], 'This month' => [date('Y-m-01'), date('Y-m-d')],
+                'Last month' => [date('Y-m-01', strtotime('first day of last month')), date('Y-m-t', strtotime('last day of last month'))], 'This year' => [date('Y-01-01'), date('Y-m-d')]]; ?>
+            <div class="col-12 order-last d-flex flex-wrap gap-1 quick-dates"><span class="small text-muted me-1 align-self-center">Quick:</span><?php foreach ($quick as $ql => [$qf, $qt]): ?><a class="btn btn-xs <?= $f->from === $qf && $f->to === $qt ? 'btn-navy' : 'btn-light border' ?>" href="?<?= e($f->query($hidden + ['from' => $qf, 'to' => $qt])) ?>"><?= e($ql) ?></a><?php endforeach; ?></div>
         <?php break;
         case 'gender': $sel('gender', 'Gender (Male / Female)', Filters::GENDERS, $f->gender); break;
         case 'fee': $sel('fee', 'Fee status', Filters::FEE, $f->fee); break;
+        case 'group': $sel('group', 'Show per', ['institute' => 'Institute', 'course' => 'Course'], $f->group, ''); break;
         case 'course': $sel('course', 'Course', $opts['course'], $f->course); break;
         case 'batch': $sel('batch', 'Batch', $opts['batch'], $f->batch); break;
         case 'shift': $sel('shift', 'Shift', $opts['shift'], $f->shift); break;
