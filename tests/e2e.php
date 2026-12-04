@@ -50,7 +50,7 @@ $ok(req($base . '?q=' . rawurlencode("O'Brien House # 12, Gambat"), ['ip' => '20
 // ── login, brute force, CSRF ──
 $bf = tempnam(sys_get_temp_dir(), 'bf');
 for ($i = 0; $i < 9; $i++) { $p = req($base . 'login.php', ['jar' => $bf, 'ip' => '203.0.113.66']); $last = req($base . 'login.php', ['jar' => $bf, 'ip' => '203.0.113.66', 'post' => ['_csrf' => $csrf($p['body']), 'username' => 'admin', 'password' => 'wrong' . $i]]); }
-$ok(str_contains($last['body'], 'Too many failed attempts'), 'brute force locked out');
+$ok(str_contains($last['body'], 'Too many wrong passwords'), 'brute force locked out');
 $noCsrf = req($base . 'login.php', ['post' => ['username' => 'admin', 'password' => 'x']]);
 $ok($noCsrf['code'] === 419, "POST without CSRF token refused (got {$noCsrf['code']})");
 $lp = req($base . 'login.php');
@@ -163,6 +163,31 @@ $ok($a2['net_fee'] == $after['net_fee'], 'fees still not editable with full edit
 $ok(str_contains(req($base . 'app/logs.php')['body'], 'student_profile_update'), 'profile change is logged for admin');
 $sdb3->query("UPDATE settings SET v='0' WHERE k='student_full_edit'");
 $se = req($base . 'app/settings.php'); $ok(str_contains($se['body'], 'name=\'student_full_edit\''), 'switch in Settings');
+
+// ── student login: Student ID / email, campus-shared IP, reset with own password, bulk logins ──
+$labIp = '203.0.113.150'; $nj = tempnam(sys_get_temp_dir(), 'lab');
+for ($i = 0; $i < 12; $i++) { $p0 = req($base . 'login.php', ['jar' => $nj, 'ip' => $labIp]); req($base . 'login.php', ['jar' => $nj, 'ip' => $labIp, 'post' => ['_csrf' => $csrf($p0['body']), 'username' => 'student' . $i, 'password' => 'wrong']]); }
+$gj = tempnam(sys_get_temp_dir(), 'good'); $sno = $sdb3->query("SELECT student_no FROM students s JOIN users u ON u.id=s.user_id WHERE u.username='stu2'")->fetch_row()[0];
+$p0 = req($base . 'login.php', ['jar' => $gj, 'ip' => $labIp]);
+$lg = req($base . 'login.php', ['jar' => $gj, 'ip' => $labIp, 'post' => ['_csrf' => $csrf($p0['body']), 'username' => 'sana.new@gmail.com', 'password' => 'StuPass#2026']]);
+$ok($lg['code'] === 302, 'student logs in by EMAIL from a lab IP where 12 other wrong logins happened (no campus-wide lock)');
+$ng = $sdb3->query("SELECT student_no FROM students WHERE user_id IS NULL LIMIT 1")->fetch_row()[0] ?? null;
+if ($ng) { $p0 = req($base . 'login.php', ['jar' => $nj, 'ip' => '203.0.113.151']); $nl = req($base . 'login.php', ['jar' => $nj, 'ip' => '203.0.113.151', 'post' => ['_csrf' => $csrf($p0['body']), 'username' => $ng, 'password' => 'x123456']]);
+  $ok(str_contains($nl['body'], 'has not been created yet'), 'clear message when a student has no login'); }
+$lj = tempnam(sys_get_temp_dir(), 'lk');
+for ($i = 0; $i < 7; $i++) { $p0 = req($base . 'login.php', ['jar' => $lj, 'ip' => '203.0.113.152']); $lr = req($base . 'login.php', ['jar' => $lj, 'ip' => '203.0.113.152', 'post' => ['_csrf' => $csrf($p0['body']), 'username' => $sno, 'password' => 'bad' . $i]]); }
+$ok(str_contains($lr['body'], 'Too many wrong passwords for this account'), 'one account locked after 6 wrong tries from the same device');
+// admin: reset with own password, then the student logs in with Student ID
+$sid2 = $sdb3->query("SELECT id FROM students WHERE student_no='" . $sdb3->real_escape_string($sno) . "'")->fetch_row()[0];
+$sv = req($base . 'app/student_view.php?id=' . $sid2); $ok(str_contains($sv['body'], 'My own password'), 'student page: auto / own password chooser');
+req($base . 'app/student_view.php?id=' . $sid2, ['post' => ['_csrf' => $csrf($sv['body']), 'do' => 'resetpw', 'pw_mode' => 'custom', 'pw_custom' => 'sana2026']]);
+$sv2 = req($base . 'app/student_view.php?id=' . $sid2); $ok(str_contains($sv2['body'], 'sana2026') && str_contains($sv2['body'], 'Send on WhatsApp'), 'new password shown with WhatsApp / Copy / Print');
+$tj = tempnam(sys_get_temp_dir(), 'id'); $p0 = req($base . 'login.php', ['jar' => $tj, 'ip' => '203.0.113.153']);
+$ok(req($base . 'login.php', ['jar' => $tj, 'ip' => '203.0.113.153', 'post' => ['_csrf' => $csrf($p0['body']), 'username' => $sno, 'password' => 'sana2026']])['code'] === 302, 'student logs in with STUDENT ID + the password admin chose (lock removed by reset)');
+$sl = req($base . 'app/students.php?status=all&login=none'); $ok(str_contains($sl['body'], 'No login'), 'No-login filter chip');
+preg_match_all('/name="ids\[\]" value="(\d+)"/', $sl['body'], $ms);
+$bx = req($base . 'app/students.php?status=all', ['post' => ['_csrf' => $csrf($sl['body']), 'do' => 'logins', 'pw_mode' => 'auto', 'only_missing' => '1', 'ids' => array_slice($ms[1], 0, 3)]]);
+try { $xs = App\Services\Zip::read($bx['body'])['xl/worksheets/sheet1.xml']; $ok(str_contains($xs, 'Password') && str_contains($xs, 'Username'), 'bulk logins Excel downloaded'); } catch (Throwable $e) { $ok(false, 'bulk logins Excel (' . count($ms[1]) . ' students without login)'); }
 
 // ── errors are hidden from users ──
 $er = req($base . 'index.php', ['headers' => ['X-E2E-FAIL: 1'], 'jar' => $anon]);

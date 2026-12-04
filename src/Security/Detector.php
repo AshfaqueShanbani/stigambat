@@ -24,7 +24,7 @@ final class Detector
     public const BAD_PATHS = '~(/wp-(login|admin|content|includes)|/xmlrpc\.php|/\.env\b|/\.git(/|$)|/\.svn|/\.htpasswd|/phpmyadmin|/pma/|/adminer|/vendor/phpunit|/cgi-bin/.*\.(sh|cgi)|/(shell|c99|r57|wso|alfa)\w*\.php|/config/config\.php|/backups?/|\.(sql|bak|old|swp|log)(\?|$)|/server-status|/actuator|/boaform|/HNAP1)~i';
 
     /** Form fields that are never scanned (passwords may contain anything; their content is never logged) */
-    public const SKIP_FIELDS = ['password', 'password2', 'old_password', 'new_password', 'smtp_pass', '_csrf'];
+    public const SKIP_FIELDS = ['password', 'password2', 'old_password', 'new_password', 'smtp_pass', '_csrf', 'pw_custom', 'old', 'new', 'new2'];
 
     /** Fields where staff type free text (messages, templates) — only very strong patterns count here */
     public const FREE_TEXT_FIELDS = ['about', 'wa_template', 'description', 'message', 'story', 'body', 'history', 'remarks', 'note', 'admin_reply', 'sms_api_url', 'sms_api_post', 'seo_description', 'seo_keywords', 'content', 'meta_description', 'meta_title', 'keywords', 'course_description', 'title'];

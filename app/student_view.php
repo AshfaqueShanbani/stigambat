@@ -34,13 +34,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } elseif ($do === 'sms') {
             $err = null; $ok = send_sms((string)$s['phone'], reminder_text(array_merge($s, fin($id))), $err);
             flash($ok ? 'success' : 'danger', $ok ? 'SMS sent to ' . e($s['phone']) . '.' : 'SMS not sent: ' . e($err)); redirect('app/student_view.php?id=' . $id);
-        } elseif ($do === 'resetpw' && $s['user_id']) {
-            $pw = substr(bin2hex(random_bytes(5)), 0, 8); ex("UPDATE users SET password=? WHERE id=?", [password_hash($pw, PASSWORD_DEFAULT), (int)$s['user_id']]);
-            $m = "New password for <b>" . e($s['username']) . "</b>: <b>$pw</b> (shown once)."; if ($s['email'] && send_mail($s['email'], 'Password reset', mail_wrap('Password reset', "<p>Your new password is <b>$pw</b></p>"))) $m .= ' Emailed to student.'; flash('success', $m);
-        } elseif ($do === 'mklogin' && !$s['user_id']) {
-            $pw = substr(bin2hex(random_bytes(5)), 0, 8); $rid = (int)qv("SELECT id FROM roles WHERE slug='student'");
-            $uid = (int)ex("INSERT INTO users (username,email,password,full_name,phone,role_id,photo) VALUES (?,?,?,?,?,?,?)", [$s['student_no'], $s['email'], password_hash($pw, PASSWORD_DEFAULT), $s['name'], $s['phone'], $rid, $s['photo']]);
-            ex("UPDATE students SET user_id=? WHERE id=?", [$uid, $id]); flash('success', "Login created: <b>" . e($s['student_no']) . "</b> / <b>$pw</b> (shown once)."); if ($s['email']) email_welcome($s, $s['student_no'], $pw);
+        } elseif ($do === 'resetpw' || $do === 'mklogin') {        // create the portal login or set a new password (auto or the admin's own)
+            $pw = App\Services\Accounts::choosePassword(post('pw_mode'), (string)($_POST['pw_custom'] ?? ''));
+            App\Services\Accounts::setStudentLogin($s, $pw);
+            $un = (string)qv("SELECT u.username FROM users u JOIN students st ON st.user_id=u.id WHERE st.id=?", [$id]);
+            $m = ($do === 'mklogin' || !$s['user_id'] ? 'Portal login created.' : 'Password changed.') . App\Services\Accounts::credentialsHtml($s['name'], $un, $pw, $s['phone'], $s['email'] ? $s['email'] : ($un !== $s['student_no'] ? $s['student_no'] : ''));
+            if (post('send_email') === '1' && $s['email']) $m .= send_mail($s['email'], 'Your portal login', mail_wrap('Portal login', "<p>Dear " . e($s['name']) . ",</p><p>Login: <a href='" . e(site_url() . 'login.php') . "'>" . e(site_url() . 'login.php') . "</a><br>Username: <b>" . e($un) . "</b><br>Password: <b>" . e($pw) . "</b></p><p>Please change your password after login.</p>")) ? '<div class="small mt-1">Also emailed to ' . e($s['email']) . '.</div>' : '<div class="small mt-1 text-danger">Email could not be sent.</div>';
+            flash('success', $m);
         }
         audit('student_' . $do, $s['student_no']);
     } catch (RuntimeException $e) { flash('danger', e($e->getMessage())); }
@@ -56,9 +56,16 @@ page_start($s['name']); ?>
  <ul class="list-group list-group-flush small"><li class="list-group-item">Father: <b><?= e($s['father_name']) ?></b></li><li class="list-group-item">Course: <b><?= e($s['course_name']) ?></b></li><li class="list-group-item">Batch / Shift: <b><?= e($s['batch_name'] ?: '—') ?> / <?= e($s['shift_name'] ?: '—') ?></b></li>
  <li class="list-group-item">Phone: <b><?= e($s['phone']) ?></b> · <?= e($s['email']) ?></li><li class="list-group-item">CNIC: <?= e($s['cnic']) ?> · DOB: <?= dfmt($s['dob']) ?></li><li class="list-group-item">Admitted: <?= dfmt($s['admission_date']) ?> · Login: <code><?= e($s['username'] ?: 'none') ?></code></li></ul>
  <div class="card-body d-flex flex-wrap gap-2"><?php if (can('students.manage')): ?><a class="btn btn-sm btn-outline-primary" href="student_form.php?id=<?= $id ?>">Edit</a>
-  <?php if ($s['user_id']): ?><form method="post" data-confirm="Generate a new password?"><?= csrf() ?><input type="hidden" name="do" value="resetpw"><button class="btn btn-sm btn-outline-secondary">Reset password</button></form><?php else: ?><form method="post"><?= csrf() ?><input type="hidden" name="do" value="mklogin"><button class="btn btn-sm btn-outline-secondary">Create login</button></form><?php endif; endif; ?>
+  <button type="button" class="btn btn-sm <?= $s['user_id'] ? 'btn-outline-secondary' : 'btn-warning' ?>" data-bs-toggle="collapse" data-bs-target="#pwBox"><i class="bi bi-key"></i> <?= $s['user_id'] ? 'Reset password' : 'Create login' ?></button><?php endif; ?>
   <?php if (can('idcards.manage')): ?><a class="btn btn-sm btn-outline-dark" target="_blank" href="idcard.php?id=<?= $id ?>">ID card PDF</a><?php endif; ?>
   <a class="btn btn-sm btn-navy" target="_blank" href="student_print.php?id=<?= $id ?>"><i class="bi bi-printer"></i> Admission form</a><a class="btn btn-sm btn-outline-dark" target="_blank" href="student_print.php?id=<?= $id ?>&pdf=1"><i class="bi bi-file-earmark-pdf"></i> PDF</a></div>
+ <?php if (can('students.manage')): ?><div class="collapse <?= $s['user_id'] ? '' : 'show' ?> border-top" id="pwBox"><div class="card-body small">
+  <?php if (!$s['user_id']): ?><div class="alert alert-warning py-2 mb-2"><i class="bi bi-exclamation-triangle"></i> This student has <b>no portal login</b> yet, so they cannot sign in.</div><?php endif; ?>
+  <form method="post"><?= csrf() ?><input type="hidden" name="do" value="<?= $s['user_id'] ? 'resetpw' : 'mklogin' ?>">
+  <?= App\Services\Accounts::chooserHtml() ?>
+  <?php if ($s['email']): ?><label class="d-block mb-2"><input type="checkbox" name="send_email" value="1"> Also email it to <?= e($s['email']) ?></label><?php endif; ?>
+  <button class="btn btn-sm btn-navy"><i class="bi bi-check2"></i> <?= $s['user_id'] ? 'Set new password' : 'Create login' ?></button>
+  <div class="text-muted mt-2">The student can log in with <b><?= e($s['student_no']) ?></b><?= $s['email'] ? ' or <b>' . e($s['email']) . '</b>' : '' ?>. Passwords are stored encrypted, so an old password can never be shown again — just set a new one any time.</div></form></div></div><?php endif; ?>
  <?php if ($edu = edu_rows($s['education'] ?? null)): ?><div class="card-body border-top small"><b><i class="bi bi-mortarboard"></i> Education</b><?php foreach ($edu as $r): ?><div class="mt-1"><b><?= e($r['level']) ?>:</b> <?= e(trim($r['board'] . ' ' . $r['year'])) ?><?= $r['obtained'] !== '' ? ' — ' . e($r['obtained']) . ($r['total'] !== '' ? '/' . e($r['total']) : '') : '' ?><?= $r['percent'] !== null ? ' (' . $r['percent'] . '%)' : '' ?><?= $r['grade'] !== '' ? ' ' . e($r['grade']) : '' ?></div><?php endforeach; ?></div>
  <?php elseif (can('students.manage')): ?><div class="card-body border-top small text-muted"><i class="bi bi-mortarboard"></i> No education added. <a href="student_form.php?id=<?= $id ?>">Add Matric / Inter marks</a></div><?php endif; ?></div></div>
 <div class="col-lg-8"><div class="row g-3 mb-3"><?php foreach ([['Net fee', $f['fee'], 'bg-n'], ['Paid', $f['paid'], 'bg-g'], ['Remaining', $f['remaining'], $f['remaining'] > 0 ? 'bg-r' : 'bg-g']] as [$l, $v, $bg]): ?><div class="col-4"><div class="stat"><div><div class="v"><?= money($v) ?></div><div class="l"><?= $l ?> (<?= cur() ?>)</div></div></div></div><?php endforeach; ?></div>

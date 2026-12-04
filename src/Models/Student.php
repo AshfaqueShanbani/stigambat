@@ -6,7 +6,7 @@ use App\Core\Filters;
 final class Student
 {
     /** Students with fee figures for the given filters */
-    public static function list(Filters $f, int $limit = 5000): array
+    public static function list(Filters $f, int $limit = 5000): array   // rows include s.user_id (empty = no portal login)
     {
         [$w, $p] = $f->studentWhere(); [$h, $hp] = $f->feeHaving();
         return qa(FIN_SQL . " WHERE $w GROUP BY s.id HAVING $h ORDER BY s.id DESC LIMIT " . max(1, $limit), array_merge($p, $hp));

@@ -23,8 +23,11 @@ final class StudentController extends Controller
             } else flash('warning', 'Tick students and choose Male or Female.');
             redirect('app/students.php' . (($qs = (string)($_SERVER['QUERY_STRING'] ?? '')) !== '' ? '?' . $qs : ''));
         }
+        if ($this->isPost() && post('do') === 'logins') { $this->bulkLogins(); return; }
         $f = Filters::fromArray($_GET, 'active');
         $rows = Student::list($f);
+        $noLogin = count(array_filter($rows, fn($r) => !$r['user_id']));
+        if ($this->get('login') === 'none') $rows = array_values(array_filter($rows, fn($r) => !$r['user_id']));
         $opts = Report::options();
         $fmt = $this->get('export');
         if ($fmt !== '') {
@@ -36,7 +39,30 @@ final class StudentController extends Controller
             foreach ([12, 13, 14, 15] as $i) $tot[$i] = Report::sum($out, $i);
             Export::send(in_array($fmt, Export::FORMATS, true) ? $fmt : 'xlsx', 'Students', 'students-' . date('Ymd'), $heads, $out, $tot, 'As on ' . date('d M Y') . ' · ' . $f->describe($opts));
         }
-        $this->page('Students', 'students/index', ['f' => $f, 'rows' => $rows, 'opts' => $opts, 'counts' => Student::genderCountsFor($f)]);
+        $this->page('Students', 'students/index', ['f' => $f, 'rows' => $rows, 'opts' => $opts, 'counts' => Student::genderCountsFor($f), 'noLogin' => $noLogin, 'loginFilter' => $this->get('login') === 'none']);
+    }
+
+    /** Create (or reset) portal logins for the ticked students and download their login details as Excel */
+    private function bulkLogins(): void
+    {
+        need('students.manage');
+        $ids = array_slice(array_values(array_unique(array_filter(array_map('intval', (array)($_POST['ids'] ?? []))))), 0, 2000);
+        if (!$ids) { flash('warning', 'Tick the students first.'); redirect('app/students.php'); }
+        $mode = post('pw_mode') === 'custom' ? 'custom' : 'auto';
+        try { if ($mode === 'custom') \App\Services\Accounts::choosePassword('custom', (string)($_POST['pw_custom'] ?? '')); }
+        catch (\RuntimeException $e) { flash('danger', e($e->getMessage())); redirect('app/students.php'); }
+        $onlyMissing = post('only_missing') === '1';
+        $out = []; @set_time_limit(300);
+        foreach (qa("SELECT s.*, c.name course_name FROM students s JOIN courses c ON c.id=s.course_id WHERE s.id IN (" . implode(',', array_fill(0, count($ids), '?')) . ") ORDER BY s.name", $ids) as $s) {
+            if ($onlyMissing && $s['user_id']) continue;
+            $pw = \App\Services\Accounts::choosePassword($mode, (string)($_POST['pw_custom'] ?? ''));
+            $uid = \App\Services\Accounts::setStudentLogin($s, $pw);
+            $out[] = [$s['student_no'], $s['name'], $s['father_name'], $s['course_name'], (string)qv("SELECT username FROM users WHERE id=?", [$uid]), $pw, $s['email'], $s['phone']];
+        }
+        audit('bulk_logins', count($out) . ' students, ' . $mode . ' password');
+        if (!$out) { flash('info', 'All ticked students already have a login.'); redirect('app/students.php'); }
+        \App\Services\Export::send('xlsx', 'Student logins', 'student-logins-' . date('Ymd-His'), ['Student ID', 'Name', 'Father', 'Course', 'Username', 'Password', 'Email (can also log in)', 'Phone'], $out, [],
+            'Login page: ' . site_url() . 'login.php — keep this file private, give each student only their own row');
     }
 
     /** JSON for the "find student" box on Collect Fee */

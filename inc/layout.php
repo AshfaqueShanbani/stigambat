@@ -92,7 +92,7 @@ function page_start(string $title, array $o = []): void {
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/bootstrap-icons/1.11.3/font/bootstrap-icons.min.css">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/datatables.net-bs5@1.13.8/css/dataTables.bootstrap5.min.css">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
-<link rel="stylesheet" href="<?= BASE_URL ?>assets/css/app.css?v=8"><meta name="robots" content="noindex,nofollow">
+<link rel="stylesheet" href="<?= BASE_URL ?>assets/css/app.css?v=9"><meta name="robots" content="noindex,nofollow">
 </head><body>
 <?php if ($u): ?>
 <aside class="sidebar" id="sidebar">

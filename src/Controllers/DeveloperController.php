@@ -73,9 +73,10 @@ final class DeveloperController extends Controller
                     audit('dev_account_save', "#$uid " . post('username'));
                     flash('success', 'Account saved.' . ($pw ? ' Password: <b>' . e($pw) . '</b> (shown once — give it to the user).' : '')); break;
                 case 'acc_reset':
-                    $pw = self::password(); ex("UPDATE users SET password=? WHERE id=?", [password_hash($pw, PASSWORD_DEFAULT), $id]);
+                    $pw = post('pw_mode') === 'custom' ? \App\Services\Accounts::choosePassword('custom', (string)($_POST['pw_custom'] ?? '')) : self::password();
+                    ex("UPDATE users SET password=?, status='active' WHERE id=?", [password_hash($pw, PASSWORD_DEFAULT), $id]);
                     ex("DELETE FROM login_attempts WHERE username=(SELECT username FROM users WHERE id=?)", [$id]);
-                    audit('dev_password_reset', "#$id"); flash('success', 'New password: <b>' . e($pw) . '</b> (shown once).'); break;
+                    audit('dev_password_reset', "#$id"); $ru = q1("SELECT full_name, username, phone FROM users WHERE id=?", [$id]); flash('success', 'Password changed.' . \App\Services\Accounts::credentialsHtml($ru['full_name'] ?? '', $ru['username'] ?? '', $pw, $ru['phone'] ?? null)); break;
                 case 'acc_toggle':
                     if ($id === (int)$me['id']) throw new \RuntimeException('You cannot disable your own account.');
                     ex("UPDATE users SET status=IF(status='active','disabled','active') WHERE id=?", [$id]); audit('dev_account_toggle', "#$id"); flash('success', 'Status changed.'); break;

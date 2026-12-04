@@ -274,3 +274,21 @@ test('Seed: student login for profile tests', function () use ($s2) {
     ex("INSERT INTO users (username,full_name,role_id,password,email) VALUES ('other','Other',?,?, 'taken@example.com')", [$rid, password_hash('x', PASSWORD_DEFAULT)]);
     T::ok($uid > 0);
 });
+
+test('Accounts: login by Student ID / email, create + reset with auto or own password', function () {
+    $s = q1("SELECT * FROM students WHERE name='No Gender'");
+    T::eq([null, 'no_login'], App\Services\Accounts::resolve($s['student_no']), 'student without login is reported');
+    T::throws(fn() => App\Services\Accounts::choosePassword('custom', '123'), 'too short');
+    T::eq('mypass2026', App\Services\Accounts::choosePassword('custom', ' mypass2026 '));
+    $auto = App\Services\Accounts::choosePassword('auto', ''); T::ok(strlen($auto) === 8 && !preg_match('/[0o1li]/', $auto), "auto password $auto is easy to read");
+    ex("UPDATE students SET email='nogender@example.com' WHERE id=?", [(int)$s['id']]); $s['email'] = 'nogender@example.com';
+    $uid = App\Services\Accounts::setStudentLogin($s, 'first111');
+    T::eq($uid, (int)qv("SELECT user_id FROM students WHERE id=?", [(int)$s['id']]), 'login linked to student');
+    [$u] = App\Services\Accounts::resolve($s['student_no']); T::ok($u && password_verify('first111', $u['password']), 'login by Student ID');
+    [$u2] = App\Services\Accounts::resolve('nogender@example.com'); T::eq($uid, (int)$u2['id'], 'login by email');
+    $s['user_id'] = $uid; App\Services\Accounts::setStudentLogin($s, 'second222');
+    T::ok(password_verify('second222', (string)qv("SELECT password FROM users WHERE id=?", [$uid])), 'reset to own password');
+    T::eq(1, (int)qv("SELECT COUNT(*) FROM users WHERE username=?", [$s['student_no']]), 'no duplicate account');
+    $h = App\Services\Accounts::credentialsHtml('Ali <b>', 'TC26-0001', 'pa"ss', '0300-1234567');
+    T::ok(str_contains($h, 'Ali &lt;b&gt;') && str_contains($h, 'wa.me/923001234567') && !str_contains($h, 'pa"ss</code>'), 'credentials box escaped + WhatsApp');
+});
